@@ -28,4 +28,4 @@ jobs:
             target/failsafe-reports/
           if-no-files-found: warn
       - name: Construir imagem Docker
-        run: docker build --tag ms-notificacoes:ci .
+        run: docker build --build-arg SKIP_TESTS=true --tag ms-notificacoes:ci .

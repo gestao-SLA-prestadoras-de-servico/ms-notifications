@@ -6,7 +6,8 @@ COPY src ./src
 COPY docs/contratos ./docs/contratos
 COPY docs/openapi.json ./docs/openapi.json
 COPY infra/keycloak ./infra/keycloak
-RUN --mount=type=cache,target=/root/.m2 mvn -B verify
+ARG SKIP_TESTS=false
+RUN --mount=type=cache,target=/root/.m2 mvn -B verify -DskipTests="${SKIP_TESTS}"
 
 FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
