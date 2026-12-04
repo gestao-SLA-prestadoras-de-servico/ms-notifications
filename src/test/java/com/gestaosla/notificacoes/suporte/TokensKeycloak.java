@@ -14,7 +14,19 @@ public final class TokensKeycloak {
 
     public static String obter(String usuario) throws Exception {
         String form = "grant_type=password&client_id=ms-not-test&username=" + usuario + "&password="
-                + URLEncoder.encode(ConfiguracaoIT.valor("IT_KEYCLOAK_PASSWORD"), StandardCharsets.UTF_8);
+                + senha();
+        return requisitar(form);
+    }
+
+    public static String obterMetricas() throws Exception {
+        return requisitar("grant_type=client_credentials&client_id=flowsla-metrics&client_secret=" + senha());
+    }
+
+    private static String senha() {
+        return URLEncoder.encode(ConfiguracaoIT.valor("IT_KEYCLOAK_PASSWORD"), StandardCharsets.UTF_8);
+    }
+
+    private static String requisitar(String form) throws Exception {
         var request = HttpRequest.newBuilder(URI.create(ConfiguracaoIT.valor("IT_KEYCLOAK_URL")
                         + "/realms/flowsla-ms-not-test/protocol/openid-connect/token"))
                 .header("Content-Type", "application/x-www-form-urlencoded").timeout(Duration.ofSeconds(10))
