@@ -291,7 +291,7 @@ O realm `flowsla` do backend consultado já possui o mapper `audience-ms-notific
 
 CORS aceita somente as origens listadas, métodos `GET`/`PATCH` e headers `Authorization`/`Content-Type` nas rotas de notificações. Preflight válido dispensa token; origem, método ou header não permitido recebe 403. Não há credenciais por cookie nem curingas. O frontend deve enviar o Bearer em cada requisição.
 
-`GET /notificacoes` e `PATCH /notificacoes/{id}/lida` estão implementados na MS-NOT-11. Os testes isolados da MS-NOT-10 preservam seus controllers exclusivos para verificar a segurança sem depender do banco. `/actuator/health` e `/actuator/prometheus` estão acessíveis sem token; `/actuator/info` e rotas fora desse escopo permanecem negados.
+`GET /notificacoes` e `PATCH /notificacoes/{id}/lida` estão implementados na MS-NOT-11. Os testes isolados da MS-NOT-10 preservam seus controllers exclusivos para verificar a segurança sem depender do banco. `/actuator/health` está acessível sem token. `/actuator/prometheus` exige a role `metrics.read` do client `flowsla-metrics` (MS-NOT-19). `/actuator/info` e rotas fora desse escopo permanecem negados.
 
 ### Teste com Keycloak isolado
 
@@ -398,7 +398,7 @@ cp .env.prod.example .env.prod
 docker compose --env-file .env.prod -f compose.prod.yaml up -d --build --wait
 ```
 
-Defina `FLOWSLA_NETWORK_NAME` se o ambiente compartilhado usar outra rede. O proxy do deploy deve encaminhar `/notificacoes` e seus subcaminhos para `ms-notificacoes:8081`, preservando o caminho e o cabeçalho `Authorization`. Mantenha `/actuator/prometheus` acessível ao Prometheus pela rede interna. Veja o [guia de operação](docs/operacao.md).
+Defina `FLOWSLA_NETWORK_NAME` se o ambiente compartilhado usar outra rede. O proxy do deploy deve encaminhar `/notificacoes` e seus subcaminhos para `ms-notificacoes:8081`, preservando o caminho e o cabeçalho `Authorization`. Mantenha `/actuator/prometheus` fora das rotas públicas; o Prometheus o coleta pela rede interna, com token. Veja o [guia de operação](docs/operacao.md).
 
 ## Recuperação SMTP — MS-NOT-09
 
@@ -408,7 +408,7 @@ Configure `SMTP_CIRCUIT_BREAKER_ENABLED` (padrão `true`), `SMTP_CIRCUIT_WINDOW_
 
 ## Observabilidade — MS-NOT-13
 
-`/actuator/prometheus` expõe métricas Micrometer sem token, no mesmo servidor HTTP da aplicação. Restrinja esse endpoint por rede ou proxy ao coletor de métricas em ambientes implantados. O Compose local do MS publica uma porta dinâmica no loopback. O Compose de produção mantém a porta `8081` na rede interna. `/actuator/health` agrega as dependências; `/actuator/health/liveness` indica a vida do processo sem depender delas e é usado pelo Docker HEALTHCHECK. O probe `/actuator/health/readiness` representa o estado de disponibilidade do Spring e, por padrão, não verifica dependências externas.
+`/actuator/prometheus` expõe métricas Micrometer no mesmo servidor HTTP da aplicação e exige um JWT do client `flowsla-metrics`, com a audiência `ms-notificacoes` e a role de client `metrics.read` (MS-NOT-19). Papéis de negócio não leem métricas, e a conta de métricas não acessa `/notificacoes`. Sem token, a resposta é 401; com token sem a role, 403. O Compose local do MS publica uma porta dinâmica no loopback. O Compose de produção mantém a porta `8081` na rede interna. `/actuator/health` agrega as dependências; `/actuator/health/liveness` indica a vida do processo sem depender delas e é usado pelo Docker HEALTHCHECK. O probe `/actuator/health/readiness` representa o estado de disponibilidade do Spring e, por padrão, não verifica dependências externas.
 
 | Métrica Prometheus | Significado |
 |---|---|
@@ -423,7 +423,7 @@ Contadores são locais à instância, reiniciam com o processo e são agregados 
 
 ### Coleta pelo Prometheus central
 
-O job `ms-notificacoes` do Prometheus do backend resolve o nome do serviço por DNS e coleta `/actuator/prometheus` na porta `8081`. Cada endereço descoberto mantém sua própria série pelo rótulo `instance`. Consulte `up{job="ms-notificacoes"}` e abra **Status → Targets** no Prometheus para conferir a coleta. O RabbitMQ local do MS mantém os plugins `rabbitmq_management` e `rabbitmq_prometheus`, com métricas na porta interna `15692`. O [dashboard JSON](infra/observabilidade/notificacoes.json) fica como referência para a etapa de painéis centrais.
+O job `ms-notificacoes` do Prometheus do backend resolve o nome do serviço por DNS e coleta `/actuator/prometheus` na porta `8081`, com o token `client_credentials` do client `flowsla-metrics`. Cada endereço descoberto mantém sua própria série pelo rótulo `instance`. Consulte `up{job="ms-notificacoes"}` e abra **Status → Targets** no Prometheus para conferir a coleta. O RabbitMQ local do MS mantém os plugins `rabbitmq_management` e `rabbitmq_prometheus`, com métricas na porta interna `15692`. Os painéis e alertas do serviço ficam no dashboard **FlowSLA — Observabilidade** e nas regras `infra/prometheus/rules/ms-notificacoes.yml` do backend.
 
 O [guia de operação](docs/operacao.md#coleta-central-e-transição-do-monitoramento) descreve a transição do monitoramento. Para o aceite integrado, siga a seção 3E de `backend/docs/plano-testes-manuais.md` em cópias dos dois repositórios.
 

@@ -3,8 +3,45 @@
   "enabled": true,
   "sslRequired": "none",
   "accessTokenLifespan": 300,
-  "roles": {"realm": [{"name": "TECNICO"}, {"name": "GESTOR"}, {"name": "CLIENTE"}]},
+  "roles": {
+    "realm": [{"name": "TECNICO"}, {"name": "GESTOR"}, {"name": "CLIENTE"}],
+    "client": {"flowsla-metrics": [{"name": "metrics.read"}]}
+  },
   "clients": [
+    {
+      "clientId": "flowsla-metrics",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${IT_KEYCLOAK_PASSWORD}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "audience-ms-notificacoes",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {"included.custom.audience": "ms-notificacoes", "access.token.claim": "true", "id.token.claim": "false"}
+        },
+        {
+          "name": "metrics-read",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "flowsla-metrics",
+            "claim.name": "resource_access.flowsla-metrics.roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
     {
       "clientId": "ms-not-test",
       "enabled": true,
@@ -35,6 +72,12 @@
     }
   ],
   "users": [
+    {
+      "username": "service-account-flowsla-metrics",
+      "enabled": true,
+      "serviceAccountClientId": "flowsla-metrics",
+      "clientRoles": {"flowsla-metrics": ["metrics.read"]}
+    },
     {
       "username": "tecnico",
       "enabled": true,

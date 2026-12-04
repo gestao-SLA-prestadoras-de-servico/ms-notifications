@@ -12,7 +12,7 @@ O frontend envia JWT Bearer do Keycloak para a [API OpenAPI](openapi.json). Conf
 
 Use [compose.prod.yaml](../compose.prod.yaml) com um `.env.prod` baseado no [.env.prod.example](../.env.prod.example). Inicie antes PostgreSQL, RabbitMQ e Keycloak no Compose compartilhado do backend e confirme que a rede externa existe. O nome padrão é `flowsla-prod`. Configure `FLOWSLA_NETWORK_NAME` com o nome da rede do ambiente quando ele for diferente. O MS usa `postgres:5432/notificacoes`, `rabbitmq:5672` no vhost `/` e o JWKS do Keycloak pela rede interna. Use as credenciais do banco e do broker provisionados pelo backend e configure o SMTP do deploy nas variáveis `MAIL_*`.
 
-O proxy deve alcançar `ms-notificacoes:8081` e preservar o caminho e o Bearer JWT em `/notificacoes` e seus subcaminhos. A porta `8081` fica na rede interna. Mantenha `/actuator/prometheus` acessível ao Prometheus central pela rede Docker e fora das rotas públicas do proxy.
+O proxy deve alcançar `ms-notificacoes:8081` e preservar o caminho e o Bearer JWT em `/notificacoes` e seus subcaminhos. A porta `8081` fica na rede interna. Mantenha `/actuator/prometheus` fora das rotas públicas do proxy. O Prometheus central o coleta pela rede Docker com o token do client `flowsla-metrics`.
 
 ## Coleta central e transição do monitoramento
 
@@ -32,7 +32,7 @@ Reproduza a coleta, a falha SMTP e a recuperação na seção 3E de `backend/doc
 ## Diagnóstico
 
 1. Confira `docker compose ps` e os logs de `ms-notificacoes`, `rabbitmq` e `postgres`. No Compose local, consulte a porta HTTP com `docker compose port ms-notificacoes 8081`. Em produção, use a rede interna e consulte os serviços compartilhados no projeto do backend.
-2. Consulte `/actuator/health/liveness` para a saúde do processo e `/actuator/health` para dependências. SMTP indisponível pode afetar a saúde agregada enquanto a liveness continua UP. O endpoint `/actuator/prometheus` expõe métricas; restrinja seu acesso à rede de monitoramento em produção.
+2. Consulte `/actuator/health/liveness` para a saúde do processo e `/actuator/health` para dependências. SMTP indisponível pode afetar a saúde agregada enquanto a liveness continua UP. O endpoint `/actuator/prometheus` exige o token do client `flowsla-metrics`. Se `up{job="ms-notificacoes"}` ficar em 0 com erro 401 em **Targets**, confira no Keycloak o mapper de audiência `ms-notificacoes` do client.
 3. No RabbitMQ Management, examine profundidade, mensagens não confirmadas, consumidores, filas de retry e DLQs para cada canal. Consulte os contadores por canal e os estados do circuito no Prometheus central. Veja a [lista de métricas](../README.md#observabilidade--ms-not-13).
 4. Se SMTP falhar, verifique configuração, conectividade e circuito; o consumidor de e-mail pausa e a sondagem retoma o consumo após a recuperação. O canal interno permanece independente. Veja [recuperação SMTP](tasks/ms-not-09-recuperacao-smtp.md).
 

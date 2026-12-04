@@ -23,6 +23,12 @@ services:
       MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
       MAIL_STARTTLS_ENABLED: ${MAIL_STARTTLS_ENABLED:-true}
     restart: unless-stopped
+    # Rotação dos logs do container; o healthcheck vem do HEALTHCHECK do Dockerfile.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
 
 networks:
   default:

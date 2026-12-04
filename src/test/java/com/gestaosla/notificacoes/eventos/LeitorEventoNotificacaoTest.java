@@ -109,6 +109,16 @@ class LeitorEventoNotificacaoTest {
         rejeita(Files.readString(path));
     }
 
+    /** format=email confere o TLD com a lista da IANA: domínios reservados (RFC 2606) como .test são rejeitados. */
+    @Test
+    void emailComTldReservadoEhInvalido() throws IOException {
+        ObjectNode node = (ObjectNode) MAPPER.readTree(Files.readString(EXEMPLOS.resolve("validos/resolucao.json")));
+        node.putArray("destinatarios").add("teste@example.com");
+        assertThat(LEITOR.ler(node.toString(), CanalNotificacao.EMAIL).destinatarios()).containsExactly("teste@example.com");
+        node.putArray("destinatarios").add("teste@example.test");
+        rejeita(node.toString());
+    }
+
     @Test
     void rejeitaCamposObrigatoriosNulos() throws IOException {
         String base = Files.readString(EXEMPLOS.resolve("validos/atribuicao.json"));
