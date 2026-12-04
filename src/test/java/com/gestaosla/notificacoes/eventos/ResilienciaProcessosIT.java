@@ -1,6 +1,7 @@
 package com.gestaosla.notificacoes.eventos;
 
 import com.gestaosla.notificacoes.suporte.IdsTeste;
+import com.gestaosla.notificacoes.suporte.MetricasTeste;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +37,7 @@ class ResilienciaProcessosIT {
     private final List<GenericContainer<?>> containers = new ArrayList<>();
     private Network network;
     private GenericContainer<?> postgres, rabbit, mail, app;
+    private MetricasTeste metricas;
 
     @BeforeAll void iniciar() throws Exception {
         Files.createDirectories(evidencias);
@@ -58,10 +60,10 @@ class ResilienciaProcessosIT {
             try (var arquivos = Files.list(Path.of("target"))) {
                 jar = arquivos.filter(p -> p.getFileName().toString().matches("ms-notificacoes-.*\\.jar")).findFirst().orElseThrow();
             }
-            app = iniciar(new GenericContainer<>(DockerImageName.parse("eclipse-temurin:21-jre-alpine"))
+            metricas = new MetricasTeste();
+            app = iniciar(metricas.aplicar(new GenericContainer<>(DockerImageName.parse("eclipse-temurin:21-jre-alpine"))
                     .withNetwork(network).withCopyFileToContainer(MountableFile.forHostPath(jar), "/app.jar")
-                    .withEnv(ambiente("postgres", "rabbitmq", "mailpit", 5432, 5672))
-                    .withCommand("java", "-jar", "/app.jar").withExposedPorts(8081)
+                    .withEnv(ambiente("postgres", "rabbitmq", "mailpit", 5432, 5672)), "java", "-jar", "/app.jar").withExposedPorts(8081)
                     .waitingFor(Wait.forHttp("/actuator/health/liveness").forPort(8081)).withStartupTimeout(Duration.ofMinutes(2)));
             saudavel(); snapshot("00-inicial");
         } catch (Exception | Error falha) { encerrar(); throw falha; }
@@ -205,7 +207,8 @@ class ResilienciaProcessosIT {
         String fixture = canal.equals("email") ? "resolucao" : "atribuicao";
         var event = (ObjectNode) json.readTree(Files.readString(Path.of("docs/contratos/exemplos/validos/" + fixture + ".json")));
         event.put("eventoId", IdsTeste.uuid(run + "-" + id)); event.put("titulo", run);
-        event.putArray("destinatarios").add(canal.equals("email") ? "teste@example.test" : IdsTeste.uuid("sub-teste"));
+        // format=email exige TLD da IANA; ".test" (RFC 2606) seria rejeitado como evento inválido e iria à DLQ.
+        event.putArray("destinatarios").add(canal.equals("email") ? "teste@example.com" : IdsTeste.uuid("sub-teste"));
         try (var connection = conexao(); var channel = connection.createChannel()) {
             channel.confirmSelect();
             var devolvida = new java.util.concurrent.atomic.AtomicBoolean();
@@ -226,6 +229,11 @@ class ResilienciaProcessosIT {
         }
     }
     private String urlApp() { return "http://" + app.getHost() + ":" + porta(app, 8081); }
+    private String metricas() throws Exception {
+        var response = http.send(HttpRequest.newBuilder(URI.create(urlApp() + "/actuator/prometheus")).timeout(Duration.ofSeconds(5))
+                .header("Authorization", metricas.bearer()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200); return response.body();
+    }
     private String get(String url) throws Exception {
         var response = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200); return response.body();
@@ -239,7 +247,7 @@ class ResilienciaProcessosIT {
     }
     private JsonNode fila(String nome) throws Exception { return json.readTree(apiRabbit("GET", "/queues/%2F/notificacoes." + nome, null)); }
     private double metrica(String nome, String rotulo) throws Exception {
-        return get(urlApp() + "/actuator/prometheus").lines().filter(l -> l.startsWith(nome + "{") && l.contains(rotulo))
+        return metricas().lines().filter(l -> l.startsWith(nome + "{") && l.contains(rotulo))
                 .mapToDouble(l -> Double.parseDouble(l.substring(l.lastIndexOf(' ') + 1))).sum();
     }
     private void snapshot(String fase) throws Exception {
@@ -252,7 +260,7 @@ class ResilienciaProcessosIT {
                 "retry.email.1", "retry.email.2", "retry.email.3", "retry.interna.1", "retry.interna.2", "retry.interna.3"))
             registro.set(canal, fila(canal));
         Files.writeString(evidencias.resolve(fase + ".json"), json.writerWithDefaultPrettyPrinter().writeValueAsString(registro));
-        try { Files.writeString(evidencias.resolve(fase + ".prom"), get(urlApp() + "/actuator/prometheus")); }
+        try { Files.writeString(evidencias.resolve(fase + ".prom"), metricas()); }
         catch (Exception indisponivel) { Files.writeString(evidencias.resolve(fase + ".prom"), "# processo indisponivel nesta fase\n"); }
     }
     @AfterAll void encerrar() {

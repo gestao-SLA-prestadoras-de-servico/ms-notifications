@@ -1,0 +1,36 @@
+name: ms-notificacoes-prod
+
+services:
+  ms-notificacoes:
+    build: .
+    environment:
+      SERVER_PORT: 8081
+      DB_URL: jdbc:postgresql://postgres:5432/notificacoes
+      DB_USERNAME: ${DB_USERNAME:?Defina DB_USERNAME no .env.prod}
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no .env.prod}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:?Defina RABBITMQ_USERNAME no .env.prod}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Defina RABBITMQ_PASSWORD no .env.prod}
+      KEYCLOAK_ISSUER_URI: ${KEYCLOAK_ISSUER_URI:?Defina KEYCLOAK_ISSUER_URI no .env.prod}
+      KEYCLOAK_JWK_SET_URI: ${KEYCLOAK_JWK_SET_URI:-http://keycloak:8080/realms/flowsla/protocol/openid-connect/certs}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Defina CORS_ALLOWED_ORIGINS no .env.prod}
+      MAIL_HOST: ${MAIL_HOST:?Defina MAIL_HOST no .env.prod}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_FROM: ${MAIL_FROM:?Defina MAIL_FROM no .env.prod}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_STARTTLS_ENABLED: ${MAIL_STARTTLS_ENABLED:-true}
+    restart: unless-stopped
+    # Rotação dos logs do container; o healthcheck vem do HEALTHCHECK do Dockerfile.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+networks:
+  default:
+    name: ${FLOWSLA_NETWORK_NAME:-flowsla-prod}
+    external: true
