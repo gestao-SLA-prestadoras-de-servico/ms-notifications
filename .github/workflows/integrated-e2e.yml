@@ -1,0 +1,165 @@
+name: E2E integrado
+
+on:
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Número do PR interno que será revalidado
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: flowsla-e2e-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  integrated:
+    name: Jornadas integradas
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Encaminhar PR de fork para branch interna revisada
+        if: vars.E2E_APP_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::Abra um PR a partir de uma branch interna revisada para executar o E2E com a credencial do GitHub App."
+          exit 1
+
+      - name: Selecionar o merge do PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          EVENT_SHA: ${{ github.event_name == 'pull_request' && github.sha || '' }}
+          EVENT_BASE: ${{ github.event.pull_request.base.ref || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          if [[ -n "$EVENT_SHA" ]]; then
+            base=$EVENT_BASE
+            sha=$EVENT_SHA
+          else
+            deadline=$((SECONDS + 30))
+            while :; do
+              pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+              jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo' <<< "$pr" >/dev/null
+              mergeable=$(jq -r '.mergeable' <<< "$pr")
+              if [[ "$mergeable" != null ]] || (( SECONDS >= deadline )); then break; fi
+              sleep 3
+            done
+            if [[ "$mergeable" != true ]]; then
+              echo "::error::O GitHub não disponibilizou um merge válido para o PR $PR_NUMBER."
+              exit 1
+            fi
+            base=$(jq -r '.base.ref' <<< "$pr")
+            sha=$(jq -r '.merge_commit_sha' <<< "$pr")
+          fi
+          [[ "$base" =~ ^(develop|main)$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'base=%s\nsha=%s\n' "$base" "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Obter acesso de leitura aos repositórios privados
+        if: vars.E2E_APP_ID != ''
+        uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.E2E_APP_ID }}
+          private-key: ${{ secrets.E2E_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: frontend,backend,ms-notifications
+          permission-contents: read
+
+      - name: Resolver a combinação de commits
+        id: commits
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          BASE: ${{ steps.pr.outputs.base }}
+          MERGE_SHA: ${{ steps.pr.outputs.sha }}
+          FRONTEND: ${{ vars.E2E_RELEASE_FRONTEND_SHA }}
+          BACKEND: ${{ vars.E2E_RELEASE_BACKEND_SHA }}
+          MS: ${{ vars.E2E_RELEASE_MS_SHA }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pair in "frontend:$FRONTEND" "backend:$BACKEND" "ms-notifications:$MS"; do
+            repo=${pair%%:*}
+            sha=${pair#*:}
+            if [[ "$GITHUB_REPOSITORY" == "$GITHUB_REPOSITORY_OWNER/$repo" ]]; then
+              sha=$MERGE_SHA
+            elif [[ "$BASE" == develop ]]; then
+              sha=$(gh api "repos/$GITHUB_REPOSITORY_OWNER/$repo/git/ref/heads/develop" --jq '.object.sha')
+            fi
+            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Configure o SHA de release de $repo para a base $BASE."
+              exit 1
+            fi
+            printf '%s=%s\n' "$repo" "$sha" >> "$GITHUB_OUTPUT"
+            printf -- '- %s `%s`\n' "$repo" "$sha" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/frontend
+          ref: ${{ steps.commits.outputs.frontend }}
+          token: ${{ steps.app.outputs.token || github.token }}
+          path: frontend
+          persist-credentials: false
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/backend
+          ref: ${{ steps.commits.outputs.backend }}
+          token: ${{ steps.app.outputs.token || github.token }}
+          path: backend
+          persist-credentials: false
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/ms-notifications
+          ref: ${{ steps.commits.outputs['ms-notifications'] }}
+          token: ${{ steps.app.outputs.token || github.token }}
+          path: ms-notifications
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+        working-directory: frontend
+
+      - name: Instalar navegadores
+        env:
+          BASE: ${{ steps.pr.outputs.base }}
+        working-directory: frontend
+        run: |
+          if [[ "$BASE" == main ]]; then
+            npx playwright install --with-deps chromium firefox webkit
+          else
+            npx playwright install --with-deps chromium
+          fi
+
+      - name: Rodar jornadas e comparar contratos
+        working-directory: frontend
+        env:
+          E2E_BASE: ${{ steps.pr.outputs.base }}
+        run: bash scripts/e2e/run.sh integrated
+
+      - name: Publicar relatórios, traces e logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-integrado
+          path: |
+            frontend/e2e-artifacts/
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: warn

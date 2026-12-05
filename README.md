@@ -437,6 +437,9 @@ Com Java 21, Docker em execução e acesso aos repositórios de dependências/im
 
 Linux/macOS: `./mvnw -B -Pcompleto-it verify`. O perfil executa os testes locais e toda a integração, incluindo segurança com tokens Keycloak reais e o fluxo RabbitMQ → PostgreSQL → API. PostgreSQL, RabbitMQ, Mailpit e Keycloak são criados pelo Testcontainers com portas aleatórias, credenciais temporárias e dados descartáveis. Não precisa de `.env` nem da stack Compose iniciada. Docker indisponível ou teste falhando retorna erro; os testes não são ignorados por falta de infraestrutura.
 
+O fluxo integrado de atribuição coleta `/actuator/prometheus` por HTTP com a conta de serviço `flowsla-metrics`. Ele compara o contador `notificacoes_entregas_total` antes e depois do consumo, com os rótulos `canal="interna"` e `resultado="processado"`. O CI executa `-Pcompleto-it verify` antes de empacotar a imagem e passa `SKIP_TESTS=true` ao build. O build avulso continua executando `verify` com testes por padrão.
+
+
 Os containers são encerrados ao terminar; Ryuk acompanha sua limpeza. Não execute com reutilização de containers. Os dados sintéticos da suíte são descartados. Os relatórios XML e texto ficam em `target/surefire-reports` (testes locais) e `target/failsafe-reports` (integração). O Maven Wrapper baixa Maven/dependências no cache do usuário na primeira execução. Testcontainers precisa de acesso ao daemon Docker; em runners dentro de containers, configure o socket e a conectividade com as portas publicadas conforme o ambiente.
 
 `test` continua executando somente os testes locais, sem criar containers. Os perfis `postgres-it`, `mensageria-it` e `keycloak-it` preservam os runners externos existentes. Escolha apenas um perfil por execução. A automação de CI pertence à MS-NOT-17.
