@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Encaminhar PR de fork para branch interna revisada
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        if: vars.E2E_APP_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
         run: |
           echo "::error::Abra um PR a partir de uma branch interna revisada para executar o E2E com a credencial do GitHub App."
           exit 1
@@ -46,15 +46,26 @@ jobs:
             base=$EVENT_BASE
             sha=$EVENT_SHA
           else
-            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
-            jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo and .mergeable == true' <<< "$pr" >/dev/null
+            deadline=$((SECONDS + 30))
+            while :; do
+              pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+              jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo' <<< "$pr" >/dev/null
+              mergeable=$(jq -r '.mergeable' <<< "$pr")
+              if [[ "$mergeable" != null ]] || (( SECONDS >= deadline )); then break; fi
+              sleep 3
+            done
+            if [[ "$mergeable" != true ]]; then
+              echo "::error::O GitHub não disponibilizou um merge válido para o PR $PR_NUMBER."
+              exit 1
+            fi
             base=$(jq -r '.base.ref' <<< "$pr")
             sha=$(jq -r '.merge_commit_sha' <<< "$pr")
           fi
           [[ "$base" =~ ^(develop|main)$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
           printf 'base=%s\nsha=%s\n' "$base" "$sha" >> "$GITHUB_OUTPUT"
 
-      - name: Obter acesso de leitura aos três repositórios
+      - name: Obter acesso de leitura aos repositórios privados
+        if: vars.E2E_APP_ID != ''
         uses: actions/create-github-app-token@v2
         id: app
         with:
@@ -67,7 +78,7 @@ jobs:
       - name: Resolver a combinação de commits
         id: commits
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           BASE: ${{ steps.pr.outputs.base }}
           MERGE_SHA: ${{ steps.pr.outputs.sha }}
           FRONTEND: ${{ vars.E2E_RELEASE_FRONTEND_SHA }}
@@ -96,7 +107,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/frontend
           ref: ${{ steps.commits.outputs.frontend }}
-          token: ${{ steps.app.outputs.token }}
+          token: ${{ steps.app.outputs.token || github.token }}
           path: frontend
           persist-credentials: false
 
@@ -104,7 +115,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/backend
           ref: ${{ steps.commits.outputs.backend }}
-          token: ${{ steps.app.outputs.token }}
+          token: ${{ steps.app.outputs.token || github.token }}
           path: backend
           persist-credentials: false
 
@@ -112,7 +123,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/ms-notifications
           ref: ${{ steps.commits.outputs['ms-notifications'] }}
-          token: ${{ steps.app.outputs.token }}
+          token: ${{ steps.app.outputs.token || github.token }}
           path: ms-notifications
           persist-credentials: false
 
