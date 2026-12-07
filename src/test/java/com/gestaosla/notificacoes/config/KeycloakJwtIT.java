@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
+import com.gestaosla.notificacoes.suporte.TokensKeycloak;
 import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
@@ -81,13 +82,7 @@ class KeycloakJwtIT {
     }
 
     @Test void contaDeServicoDeMetricasColetaPrometheusMasNaoAcessaApi() throws Exception {
-        String form = "grant_type=client_credentials&client_id=flowsla-metrics&client_secret="
-                + URLEncoder.encode(valor("IT_KEYCLOAK_PASSWORD"), StandardCharsets.UTF_8);
-        String token = JsonMapper.builder().build().readTree(client.send(HttpRequest.newBuilder(URI.create(valor("IT_KEYCLOAK_URL")
-                        + "/realms/flowsla-ms-not-test/protocol/openid-connect/token"))
-                .header("Content-Type", "application/x-www-form-urlencoded").timeout(Duration.ofSeconds(10))
-                .POST(HttpRequest.BodyPublishers.ofString(form)).build(), HttpResponse.BodyHandlers.ofString()).body())
-                .get("access_token").asText();
+        String token = TokensKeycloak.obterMetricas();
         http.perform(get("/actuator/prometheus").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
         http.perform(get("/notificacoes").header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
         http.perform(get("/actuator/prometheus").header("Authorization", "Bearer " + token("gestor", "ms-not-test")))
