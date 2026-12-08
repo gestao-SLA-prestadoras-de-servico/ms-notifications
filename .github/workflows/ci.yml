@@ -29,3 +29,27 @@ jobs:
           if-no-files-found: warn
       - name: Construir imagem Docker
         run: docker build --build-arg SKIP_TESTS=true --tag ms-notificacoes:ci .
+
+
+  deploy:
+    name: Deploy na VM da Azure
+    needs: [verificar]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-flowsla
+      cancel-in-progress: false
+    steps:
+      - name: Atualizar ms na VM
+        env:
+          SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_HOST: ${{ secrets.VM_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o BatchMode=yes "$VM_USER@$VM_HOST" ms
