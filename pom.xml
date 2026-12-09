@@ -84,5 +84,35 @@
                 <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>
             </plugin></plugins></build>
         </profile>
+        <!-- Testes de mutação (PIT). Fora do build normal: ./mvnw -Pmutacao test-compile org.pitest:pitest-maven:mutationCoverage -->
+        <profile>
+            <id>mutacao</id>
+            <build><plugins><plugin>
+                <groupId>org.pitest</groupId><artifactId>pitest-maven</artifactId><version>1.30.2</version>
+                <dependencies><dependency><groupId>org.pitest</groupId><artifactId>pitest-junit5-plugin</artifactId><version>1.2.3</version></dependency></dependencies>
+                <configuration>
+                    <targetClasses>
+                        <param>com.gestaosla.notificacoes.eventos.ClassificadorFalha</param>
+                        <param>com.gestaosla.notificacoes.eventos.ProcessadorMensagemNotificacao</param>
+                        <param>com.gestaosla.notificacoes.eventos.ProcessadorEntrega</param>
+                        <param>com.gestaosla.notificacoes.eventos.LeitorEventoNotificacao</param>
+                        <param>com.gestaosla.notificacoes.integracoes.ProtecaoSmtp</param>
+                        <param>com.gestaosla.notificacoes.integracoes.RecuperacaoSmtp</param>
+                    </targetClasses>
+                    <targetTests>
+                        <param>com.gestaosla.notificacoes.eventos.ClassificadorFalhaTest</param>
+                        <param>com.gestaosla.notificacoes.eventos.ProcessadorMensagemNotificacaoTest</param>
+                        <param>com.gestaosla.notificacoes.eventos.ProcessadorEntregaTest</param>
+                        <param>com.gestaosla.notificacoes.eventos.LeitorEventoNotificacaoTest</param>
+                        <param>com.gestaosla.notificacoes.integracoes.ProtecaoSmtpTest</param>
+                        <param>com.gestaosla.notificacoes.integracoes.RecuperacaoSmtpTest</param>
+                    </targetTests>
+                    <mutators><mutator>DEFAULTS</mutator></mutators>
+                    <excludedMethods><param>toString</param><param>hashCode</param><param>equals</param></excludedMethods>
+                    <outputFormats><format>HTML</format><format>XML</format></outputFormats>
+                    <timestampedReports>false</timestampedReports>
+                </configuration>
+            </plugin></plugins></build>
+        </profile>
     </profiles>
 </project>

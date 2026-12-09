@@ -1,0 +1,49 @@
+name: Testes de mutação
+
+# Execução somente manual (Actions > Testes de mutação > Run workflow): a mutação é lenta e não deve bloquear cada PR.
+on:
+  workflow_dispatch:
+    inputs:
+      limiar:
+        description: "Escore mínimo de mutação (%) para aprovar"
+        required: false
+        default: "70"
+
+permissions:
+  contents: read
+
+jobs:
+  mutacao:
+    name: PIT (módulos críticos)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LIMIAR: ${{ inputs.limiar || '70' }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Executar testes de mutação
+        run: bash ./mvnw -B -ntp -Pmutacao test-compile org.pitest:pitest-maven:mutationCoverage -DmutationThreshold="$LIMIAR"
+
+      - name: Resumo da execução
+        if: always()
+        run: |
+          if [ -f target/pit-reports/mutations.xml ]; then
+            python3 scripts/mutacao/resumo-pit.py target/pit-reports/mutations.xml >> "$GITHUB_STEP_SUMMARY"
+            echo "Commit testado: \`$GITHUB_SHA\` — limiar: ${LIMIAR}%" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publicar relatório de mutação
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-mutacao-pit
+          path: target/pit-reports/
+          if-no-files-found: warn
