@@ -1,6 +1,7 @@
 package com.gestaosla.notificacoes.eventos;
 
 import com.gestaosla.notificacoes.suporte.IdsTeste;
+import com.gestaosla.notificacoes.suporte.MetricasTeste;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
@@ -82,7 +83,7 @@ class EscalabilidadeIT {
         var node = (ObjectNode) json.readTree(Files.readString(Path.of("docs/contratos/exemplos/validos/"
                 + (canal.equals("email") ? "resolucao" : "atribuicao") + ".json")));
         node.put("eventoId", IdsTeste.uuid(id)); node.put("titulo", "MSNOT16-" + id);
-        node.putArray("destinatarios").add(canal.equals("email") ? id + "@example.test" : IdsTeste.uuid("sub-interno"));
+        node.putArray("destinatarios").add(canal.equals("email") ? id + "@example.com" : IdsTeste.uuid("sub-interno"));
         return json.writeValueAsBytes(node);
     }
 
@@ -94,6 +95,7 @@ class EscalabilidadeIT {
         final List<GenericContainer<?>> recursos = new ArrayList<>();
         final List<GenericContainer<?>> apps = new ArrayList<>();
         GenericContainer<?> db, rabbit, mail, proxy;
+        final MetricasTeste metricas = new MetricasTeste();
 
         Rodada(Path pasta, int instancias, Path jar) throws Exception {
             this.pasta = pasta; this.instancias = instancias;
@@ -119,7 +121,7 @@ class EscalabilidadeIT {
                 gravar(pasta.resolve("toxiproxy.json"), json.readTree(requisicao("GET", url(proxy, 8474) + "/proxies/smtp", null, null)));
                 // Migrações em sequência: a primeira instância prepara o schema; as demais partem do mesmo banco validado.
                 for (int i = 0; i < instancias; i++) {
-                    var app = limitar(new GenericContainer<>(DockerImageName.parse("eclipse-temurin:21-jre-alpine")), 1, 768)
+                    var app = metricas.aplicar(limitar(new GenericContainer<>(DockerImageName.parse("eclipse-temurin:21-jre-alpine")), 1, 768)
                             .withCopyFileToContainer(MountableFile.forHostPath(jar), "/app.jar").withExposedPorts(8081)
                             .withEnv(Map.ofEntries(Map.entry("DB_URL", "jdbc:postgresql://postgres:5432/notificacoes"),
                                     Map.entry("DB_USERNAME", "teste"), Map.entry("DB_PASSWORD", senha), Map.entry("RABBITMQ_HOST", "rabbitmq"),
@@ -130,7 +132,7 @@ class EscalabilidadeIT {
                                     Map.entry("SPRING_RABBITMQ_LISTENER_SIMPLE_PREFETCH", "1"),
                                     Map.entry("SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE", "1"),
                                     Map.entry("SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE", "4")))
-                            .withCommand("java", "-Xms128m", "-Xmx384m", "-XX:ActiveProcessorCount=1", "-jar", "/app.jar")
+                            , "java", "-Xms128m", "-Xmx384m", "-XX:ActiveProcessorCount=1", "-jar", "/app.jar")
                             .waitingFor(Wait.forHttp("/actuator/health/liveness").forPort(8081)).withStartupTimeout(Duration.ofMinutes(3));
                     apps.add(app); iniciar(app);
                 }
@@ -202,7 +204,7 @@ class EscalabilidadeIT {
                 assertThat(mensagem.get("To").size()).isEqualTo(1);
                 assertThat(destinatarios.add(mensagem.at("/To/0/Address").asText())).isTrue();
             }
-            for (int i = 0; i < eventos; i++) assertThat(destinatarios).contains("carga-" + i + "@example.test");
+            for (int i = 0; i < eventos; i++) assertThat(destinatarios).contains("carga-" + i + "@example.com");
             assertThat(contarInternas()).isEqualTo(1);
             double duplicadas = total("notificacoes_entregas_total", "resultado=\"duplicado\"");
             assertThat(duplicadas).isEqualTo(carga.size() - eventos);
@@ -273,7 +275,11 @@ class EscalabilidadeIT {
             return requisicao(metodo, url(rabbit, 15672) + "/api" + path, corpo,
                     Base64.getEncoder().encodeToString(("teste:" + senha).getBytes(StandardCharsets.UTF_8)));
         }
-        private String metricas(GenericContainer<?> app) throws Exception { return requisicao("GET", url(app, 8081) + "/actuator/prometheus", null, null); }
+        private String metricas(GenericContainer<?> app) throws Exception {
+            var response = http.send(HttpRequest.newBuilder(URI.create(url(app, 8081) + "/actuator/prometheus")).timeout(Duration.ofSeconds(5))
+                    .header("Authorization", metricas.bearer()).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200); return response.body();
+        }
         private double total(String nome, String rotulo) throws Exception { double total = 0; for (var app : apps) total += metrica(metricas(app), nome, rotulo); return total; }
         @Override public void close() {
             for (int i = 0; i < apps.size(); i++) {

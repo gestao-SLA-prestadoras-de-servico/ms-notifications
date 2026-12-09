@@ -192,6 +192,35 @@ class SegurancaJwtTest {
                 .header("Access-Control-Request-Headers", "X-User-Id")).andExpect(status().isForbidden());
     }
 
+    @Test void scrapeDeMetricasExigeRoleDoClientDeMetricas() throws Exception {
+        http.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized());
+        String metricas = token(b -> b.claim("resource_access", Map.of("flowsla-metrics", Map.of("roles", List.of("metrics.read")))), CHAVE);
+        http.perform(get("/actuator/prometheus").header("Authorization", "Bearer " + metricas))
+                .andExpect(status().isOk()).andExpect(content().string("metricas"));
+        // A conta de métricas não acessa a API, e papéis de negócio não acessam as métricas.
+        http.perform(get("/notificacoes").header("Authorization", "Bearer " + metricas)).andExpect(status().isForbidden());
+        String gestor = token(b -> b.claim("realm_access", Map.of("roles", List.of("GESTOR", "metrics.read"))), CHAVE);
+        http.perform(get("/actuator/prometheus").header("Authorization", "Bearer " + gestor)).andExpect(status().isForbidden());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"outroClient", "rolesTexto", "outraRole", "clientTexto"})
+    void roleDeMetricasMalformadaOuDeOutroClientRecebe403(String caso) throws Exception {
+        Object recurso = switch (caso) {
+            case "outroClient" -> Map.of("outro-client", Map.of("roles", List.of("metrics.read")));
+            case "rolesTexto" -> Map.of("flowsla-metrics", Map.of("roles", "metrics.read"));
+            case "outraRole" -> Map.of("flowsla-metrics", Map.of("roles", List.of("GESTOR")));
+            default -> Map.of("flowsla-metrics", "metrics.read");
+        };
+        String token = token(b -> b.claim("resource_access", recurso), CHAVE);
+        http.perform(get("/actuator/prometheus").header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+    }
+
+    @Test void tokenDeMetricasComAudienciaDoBackendRecebe401() throws Exception {
+        String token = token(b -> b.audience("app-principal")
+                .claim("resource_access", Map.of("flowsla-metrics", Map.of("roles", List.of("metrics.read")))), CHAVE);
+        http.perform(get("/actuator/prometheus").header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
+    }
+
     private static String token(Consumer<JWTClaimsSet.Builder> alterar, RSAKey chave) throws Exception {
         var now = Instant.now();
         var claims = new JWTClaimsSet.Builder().issuer(ISSUER).subject(SUB).audience("ms-notificacoes")

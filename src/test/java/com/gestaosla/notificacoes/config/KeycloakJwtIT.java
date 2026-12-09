@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
+import com.gestaosla.notificacoes.suporte.TokensKeycloak;
 import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
@@ -78,6 +79,14 @@ class KeycloakJwtIT {
                 + "/realms/flowsla-ms-not-test/protocol/openid-connect/certs", "ms-notificacoes");
         String token = token("gestor", "ms-not-test");
         assertThatThrownBy(() -> incorreto.decode(token)).isInstanceOf(JwtException.class);
+    }
+
+    @Test void contaDeServicoDeMetricasColetaPrometheusMasNaoAcessaApi() throws Exception {
+        String token = TokensKeycloak.obterMetricas();
+        http.perform(get("/actuator/prometheus").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        http.perform(get("/notificacoes").header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+        http.perform(get("/actuator/prometheus").header("Authorization", "Bearer " + token("gestor", "ms-not-test")))
+                .andExpect(status().isForbidden());
     }
 
     private String token(String usuario, String clientId) throws Exception {

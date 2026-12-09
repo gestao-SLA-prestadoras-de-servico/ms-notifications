@@ -23,6 +23,7 @@ class ApiSegurancaTeste {
         @GetMapping("/notificacoes") String consultar() { return identidade.sub(); }
         @PatchMapping("/notificacoes/{id}/lida") ResponseEntity<Void> ler() { return ResponseEntity.noContent().build(); }
         @GetMapping("/actuator/health") String health() { return "UP"; }
+        @GetMapping("/actuator/prometheus") String prometheus() { return "metricas"; }
         @GetMapping("/fora") String fora() { return "Não deve ser acessível"; }
     }
 }

@@ -100,6 +100,7 @@ services:
       - rabbitmq-data:/var/lib/rabbitmq
       - rabbitmq-definitions:/definitions:ro
       - ./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro,z
+      - ./infra/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro,z
     depends_on:
       rabbitmq-init:
         condition: service_completed_successfully

@@ -1,6 +1,7 @@
 package com.gestaosla.notificacoes.config;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,10 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @EnableWebSecurity
 @EnableMethodSecurity
 class SecurityConfig {
+    // Permissão do client flowsla-metrics, a mesma conta de serviço que o Prometheus usa no backend.
+    static final String METRICAS = "metrics.read";
+    private static final String CLIENT_METRICAS = "flowsla-metrics";
+
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         var converter = new JwtAuthenticationConverter();
@@ -50,7 +55,7 @@ class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                .requestMatchers("/actuator/prometheus").permitAll()
+                .requestMatchers("/actuator/prometheus").hasAuthority(METRICAS)
                 .requestMatchers("/notificacoes", "/notificacoes/**").hasAnyRole("TECNICO", "GESTOR")
                 .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(converter)))
@@ -78,13 +83,19 @@ class SecurityConfig {
     }
 
     private static Collection<GrantedAuthority> papeis(Jwt jwt) {
-        Object claim = jwt.getClaims().get("realm_access");
-        if (!(claim instanceof Map<?, ?> realm) || !(realm.get("roles") instanceof Collection<?> roles)) {
-            return List.of();
+        var autoridades = new ArrayList<GrantedAuthority>();
+        // Papéis do realm, conforme o contrato do backend; client roles/scopes não concedem acesso à API.
+        if (jwt.getClaims().get("realm_access") instanceof Map<?, ?> realm && realm.get("roles") instanceof Collection<?> roles) {
+            List.of("TECNICO", "GESTOR").stream().filter(roles::contains)
+                    .map(role -> new SimpleGrantedAuthority("ROLE_" + role)).forEach(autoridades::add);
         }
-        // Papéis do realm, conforme o contrato do backend; client roles/scopes não concedem acesso.
-        return List.of("TECNICO", "GESTOR").stream().filter(roles::contains)
-                .<GrantedAuthority>map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
+        // Única role de client aceita, e só libera /actuator/prometheus.
+        if (jwt.getClaims().get("resource_access") instanceof Map<?, ?> clientes
+                && clientes.get(CLIENT_METRICAS) instanceof Map<?, ?> cliente
+                && cliente.get("roles") instanceof Collection<?> roles && roles.contains(METRICAS)) {
+            autoridades.add(new SimpleGrantedAuthority(METRICAS));
+        }
+        return autoridades;
     }
 
     @Bean

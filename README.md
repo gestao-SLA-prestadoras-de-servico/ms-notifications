@@ -50,7 +50,7 @@ docker compose port --index 1 ms-notificacoes 8081
 docker compose port --index 4 ms-notificacoes 8081
 ```
 
-Cada projeto Compose recebe rede e volumes próprios. Não há mounts ou dependências do repositório `backend`. Esta stack é independente da infraestrutura do app-principal: para integração futura, o produtor deve conectar ao broker deste ambiente ou os dois serviços devem compartilhar um broker/rede configurado explicitamente.
+O `compose.yaml` local usa rede e volumes próprios, com PostgreSQL, RabbitMQ e Mailpit próprios. Para integrar em dev com o app-principal, use `make run-dev` no backend com este repositório ao lado, em `ms-notifications`. O profile `ms` do backend sobe o serviço na rede compartilhada.
 
 O serviço aguarda PostgreSQL, RabbitMQ e Mailpit saudáveis. O `rabbitmq-init` termina após gerar, em volume Docker, as definições com hash de senha e vhost do ambiente; o broker as importa no boot. Nenhuma credencial gerada vai para o checkout. O usuário RabbitMQ tem acesso administrativo para desenvolvimento e inspeção da topologia.
 
@@ -291,7 +291,7 @@ O realm `flowsla` do backend consultado já possui o mapper `audience-ms-notific
 
 CORS aceita somente as origens listadas, métodos `GET`/`PATCH` e headers `Authorization`/`Content-Type` nas rotas de notificações. Preflight válido dispensa token; origem, método ou header não permitido recebe 403. Não há credenciais por cookie nem curingas. O frontend deve enviar o Bearer em cada requisição.
 
-`GET /notificacoes` e `PATCH /notificacoes/{id}/lida` estão implementados na MS-NOT-11. Os testes isolados da MS-NOT-10 preservam seus controllers exclusivos para verificar a segurança sem depender do banco. `/actuator/health` e `/actuator/prometheus` estão acessíveis sem token; `/actuator/info` e rotas fora desse escopo permanecem negados.
+`GET /notificacoes` e `PATCH /notificacoes/{id}/lida` estão implementados na MS-NOT-11. Os testes isolados da MS-NOT-10 preservam seus controllers exclusivos para verificar a segurança sem depender do banco. `/actuator/health` está acessível sem token. `/actuator/prometheus` exige a role `metrics.read` do client `flowsla-metrics` (MS-NOT-19). `/actuator/info` e rotas fora desse escopo permanecem negados.
 
 ### Teste com Keycloak isolado
 
@@ -389,6 +389,17 @@ O tratador de erros AMQP mantém a classificação fatal e o comportamento de re
 
 Detalhes: [implementação](docs/tasks/ms-not-12-retencao-minimizacao.md) e [testes](docs/testes/ms-not-12-retencao-minimizacao.md).
 
+## Compose de produção
+
+Suba primeiro o ambiente compartilhado do backend na rede `flowsla-prod`. Depois, neste repositório, copie o [.env.prod.example](.env.prod.example) e preencha as credenciais do banco `notificacoes`, do RabbitMQ e do SMTP do deploy. Configure também o issuer do Keycloak e a origem do frontend.
+
+```bash
+cp .env.prod.example .env.prod
+docker compose --env-file .env.prod -f compose.prod.yaml up -d --build --wait
+```
+
+Defina `FLOWSLA_NETWORK_NAME` se o ambiente compartilhado usar outra rede. O proxy do deploy deve encaminhar `/notificacoes` e seus subcaminhos para `ms-notificacoes:8081`, preservando o caminho e o cabeçalho `Authorization`. Mantenha `/actuator/prometheus` fora das rotas públicas; o Prometheus o coleta pela rede interna, com token. Veja o [guia de operação](docs/operacao.md).
+
 ## Recuperação SMTP — MS-NOT-09
 
 O circuit breaker Resilience4j envolve o envio SMTP. Com os padrões, a primeira falha de disponibilidade abre o circuito, pausa o listener de email e mantém as entregas na fila sem avançar tentativas. A sondagem independente verifica conexão/TLS/autenticação e retoma o listener ao fechar o circuito. O canal interno não é pausado.
@@ -397,7 +408,7 @@ Configure `SMTP_CIRCUIT_BREAKER_ENABLED` (padrão `true`), `SMTP_CIRCUIT_WINDOW_
 
 ## Observabilidade — MS-NOT-13
 
-`/actuator/prometheus` expõe métricas Micrometer sem token, no mesmo servidor HTTP da aplicação. Restrinja esse endpoint por rede ou proxy ao coletor de métricas em ambientes implantados. No Compose a porta da aplicação é publicada somente no loopback do host; os demais serviços da rede Compose conseguem alcançá-la. `/actuator/health` agrega as dependências; `/actuator/health/liveness` indica a vida do processo sem depender delas e é usado pelo Docker HEALTHCHECK. O probe `/actuator/health/readiness` representa o estado de disponibilidade do Spring e, por padrão, não verifica dependências externas.
+`/actuator/prometheus` expõe métricas Micrometer no mesmo servidor HTTP da aplicação e exige um JWT do client `flowsla-metrics`, com a audiência `ms-notificacoes` e a role de client `metrics.read` (MS-NOT-19). Papéis de negócio não leem métricas, e a conta de métricas não acessa `/notificacoes`. Sem token, a resposta é 401; com token sem a role, 403. O Compose local do MS publica uma porta dinâmica no loopback. O Compose de produção mantém a porta `8081` na rede interna. `/actuator/health` agrega as dependências; `/actuator/health/liveness` indica a vida do processo sem depender delas e é usado pelo Docker HEALTHCHECK. O probe `/actuator/health/readiness` representa o estado de disponibilidade do Spring e, por padrão, não verifica dependências externas.
 
 | Métrica Prometheus | Significado |
 |---|---|
@@ -410,22 +421,11 @@ Configure `SMTP_CIRCUIT_BREAKER_ENABLED` (padrão `true`), `SMTP_CIRCUIT_WINDOW_
 
 Contadores são locais à instância, reiniciam com o processo e são agregados no Prometheus. As etiquetas personalizadas têm apenas canal, resultado, categoria e estados; não contêm destinatário, chamado ou eventoId. Para correlacionar eventos válidos, os logs registram o SHA-256 do `eventoId` em UTF-8, sem payload ou texto SMTP. O hash é um identificador pseudônimo, não anonimização de identificadores previsíveis. Payloads que não passam pela validação não têm ID confiável para correlacionar.
 
-### Prometheus e Grafana locais
+### Coleta pelo Prometheus central
 
-Defina `GRAFANA_ADMIN_PASSWORD` no ambiente e execute:
+O job `ms-notificacoes` do Prometheus do backend resolve o nome do serviço por DNS e coleta `/actuator/prometheus` na porta `8081`, com o token `client_credentials` do client `flowsla-metrics`. Cada endereço descoberto mantém sua própria série pelo rótulo `instance`. Consulte `up{job="ms-notificacoes"}` e abra **Status → Targets** no Prometheus para conferir a coleta. O RabbitMQ local do MS mantém os plugins `rabbitmq_management` e `rabbitmq_prometheus`, com métricas na porta interna `15692`. Os painéis e alertas do serviço ficam no dashboard **FlowSLA — Observabilidade** e nas regras `infra/prometheus/rules/ms-notificacoes.yml` do backend.
 
-```powershell
-docker compose -f compose.yaml -f infra/compose.observabilidade.yaml up -d --build --wait --wait-timeout 240
-```
-
-Grafana fica em `http://localhost:13000` e Prometheus em `http://localhost:19090`; as portas e `GRAFANA_ADMIN_USER` são configuráveis. A senha é obrigatória e não é versionada. O volume do Grafana preserva a conta: mudar a variável depois da primeira inicialização não redefine sua senha.
-
-O complemento habilita `rabbitmq_management` e `rabbitmq_prometheus` via arquivo de plugins e coleta `/metrics/per-object` em `rabbitmq:15692`, sem publicar essa porta no host. A troca do arquivo de plugins requer recriar/reiniciar o container RabbitMQ; o comando acima pode fazê-lo, mantendo seus volumes. Planeje essa interrupção ao aplicá-lo em uma stack existente. O complemento define a lista de plugins habilitados; instalações com outros plugins precisam conciliá-la. A coleta por objeto é adequada à topologia local e pode exigir filtros/ajustes em brokers com muitas filas.
-
-O Prometheus descobre instâncias da aplicação por DNS e coleta também as métricas por fila do RabbitMQ. O dashboard provisionado `FlowSLA / Notificações e filas` mostra profundidade, consumidores, taxa de entregas, DLQs, eventos/falhas e circuito. A primeira amostra de uma série aparece após sua criação e coleta; `rate` precisa de amostras suficientes. `/actuator/prometheus` e o endpoint do plugin Rabbit devem permanecer em rede confiável.
-
-Para validar em `ms-not-13-test`, mantenha os serviços da stack isolada em execução e rode `python infra/smoke_observabilidade.py`. O roteiro publica eventos fictícios e interrompe/reinicia **somente** o Mailpit dessa stack; verifica coleta, dashboard, isolamento do canal interno, liveness, circuito e recuperação. Não executa purge nem remove volumes. Detalhes: [implementação](docs/tasks/ms-not-13-observabilidade.md) e [testes](docs/testes/ms-not-13-observabilidade.md).
-
+O [guia de operação](docs/operacao.md#coleta-central-e-transição-do-monitoramento) descreve a transição do monitoramento. Para o aceite integrado, siga a seção 3E de `backend/docs/plano-testes-manuais.md` em cópias dos dois repositórios.
 
 ## Testes automatizados — MS-NOT-14
 
@@ -436,6 +436,9 @@ Com Java 21, Docker em execução e acesso aos repositórios de dependências/im
 ```
 
 Linux/macOS: `./mvnw -B -Pcompleto-it verify`. O perfil executa os testes locais e toda a integração, incluindo segurança com tokens Keycloak reais e o fluxo RabbitMQ → PostgreSQL → API. PostgreSQL, RabbitMQ, Mailpit e Keycloak são criados pelo Testcontainers com portas aleatórias, credenciais temporárias e dados descartáveis. Não precisa de `.env` nem da stack Compose iniciada. Docker indisponível ou teste falhando retorna erro; os testes não são ignorados por falta de infraestrutura.
+
+O fluxo integrado de atribuição coleta `/actuator/prometheus` por HTTP com a conta de serviço `flowsla-metrics`. Ele compara o contador `notificacoes_entregas_total` antes e depois do consumo, com os rótulos `canal="interna"` e `resultado="processado"`. O CI executa `-Pcompleto-it verify` antes de empacotar a imagem e passa `SKIP_TESTS=true` ao build. O build avulso continua executando `verify` com testes por padrão.
+
 
 Os containers são encerrados ao terminar; Ryuk acompanha sua limpeza. Não execute com reutilização de containers. Os dados sintéticos da suíte são descartados. Os relatórios XML e texto ficam em `target/surefire-reports` (testes locais) e `target/failsafe-reports` (integração). O Maven Wrapper baixa Maven/dependências no cache do usuário na primeira execução. Testcontainers precisa de acesso ao daemon Docker; em runners dentro de containers, configure o socket e a conectividade com as portas publicadas conforme o ambiente.
 
